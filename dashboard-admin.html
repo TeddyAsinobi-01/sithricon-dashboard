@@ -5,6 +5,29 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Ithri Admin - Dashboard</title>
 <link rel="stylesheet" href="shared/style.css">
+<style>
+  /* Supply Plan (Notifications) */
+  .plan-day { margin-bottom: 18px; }
+  .plan-day-head { padding: 6px 2px 8px; border-bottom: 2px solid var(--green-main); margin-bottom: 8px; }
+  .plan-day-title { font-weight: 800; color: var(--green-dark); font-size: 1rem; }
+  .plan-rel { display: inline-block; margin-left: 8px; font-size: 0.7rem; font-weight: 700; background: var(--green-main); color: #fff; border-radius: 20px; padding: 2px 9px; vertical-align: middle; }
+  .plan-sub { font-size: 0.78rem; color: var(--gray); margin-top: 3px; }
+  .plan-entry { background: #fff; border: 1px solid var(--light-gray); border-left: 4px solid var(--red); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+  .plan-entry.raised { border-left-color: var(--yellow); }
+  .plan-entry.supplied { border-left-color: var(--green-main); }
+  .plan-items { font-size: 0.88rem; margin-top: 6px; line-height: 1.5; }
+  .plan-muted { color: var(--gray); font-size: 0.8rem; }
+  .plan-note { font-size: 0.8rem; margin-top: 6px; color: var(--gray); }
+  .plan-note.warn { color: var(--red); font-weight: 600; }
+  .plan-chip { font-size: 0.72rem; font-weight: 700; padding: 3px 10px; border-radius: 20px; white-space: nowrap; }
+  .plan-chip.needed { background: #fdecea; color: var(--red); }
+  .plan-chip.raised { background: #fff4cc; color: #7a5d00; }
+  .plan-chip.supplied { background: #e3f2e4; color: var(--green-dark); }
+  /* Supplied AND the day has passed: greyed out so it is not mistaken for the new list */
+  .plan-entry.done { background: #f6f6f6; border-left-color: #cfcfcf; }
+  .plan-entry.done, .plan-entry.done strong, .plan-entry.done .plan-items, .plan-entry.done .plan-muted, .plan-entry.done .plan-note { color: #8a8a8a; }
+  .plan-entry.done .plan-chip { background: #e6e6e6; color: #8a8a8a; }
+</style>
 </head>
 <body>
 <header class="app-header">
@@ -57,11 +80,30 @@
     <!-- Notification sub-tabs -->
     <div class="tabs" style="margin-bottom:10px;">
       <div class="tab active" data-notif-tab="discrepancy">⚠️ Discrepancy <span id="discrepancyBadge" class="badge red hidden" style="font-size:0.7rem; padding:2px 6px; margin-left:4px;">0</span></div>
+      <div class="tab" data-notif-tab="supplyplan" onclick="openSupplyPlanTab()">📋 Supply Plan <span id="supplyPlanBadge" class="badge red hidden" style="font-size:0.7rem; padding:2px 6px; margin-left:4px;">0</span></div>
     </div>
 
     <div id="notif-discrepancy" class="notif-tab-content">
       <div class="empty-state" id="discrepancyEmpty">No discrepancy notifications.</div>
       <div id="discrepancyList"></div>
+    </div>
+
+    <div id="notif-supplyplan" class="notif-tab-content hidden">
+      <p style="color:var(--gray); font-size:0.85rem; margin-bottom:10px;">
+        Every night at 11:59 pm the site lists the locations whose remaining stock is low, as the supply plan for the next day.
+        A location that has been supplied stays off the next plan until it runs low again.
+      </p>
+      <div class="card">
+        <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px; margin-bottom:10px;">
+          <div><label>From Date</label><input type="date" id="planFrom" style="margin-bottom:0; min-width:0; width:100%;"></div>
+          <div><label>To Date</label><input type="date" id="planTo" style="margin-bottom:0; min-width:0; width:100%;"></div>
+        </div>
+        <div class="flex" style="gap:8px; flex-wrap:wrap;">
+          <button class="btn small" onclick="searchSupplyPlan()">🔍 Show Plans</button>
+          <button class="btn small outline" onclick="resetSupplyPlanFilter()">Last 4 days</button>
+        </div>
+      </div>
+      <div id="supplyPlanList"><div class="empty-state">Loading supply plan...</div></div>
     </div>
 
 
@@ -455,6 +497,17 @@
       <button class="btn yellow" onclick="changeMerchPassword()">Update Password</button>
       <div id="merchPwMsg" class="alert success hidden">Password updated.</div>
     </div>
+
+    <div class="card">
+      <h2>Rename Location</h2>
+      <p style="color:var(--gray); font-size:0.85rem; margin-bottom:10px;">Changes the location's name on the whole site, including past reports. The password, stock and history are not affected.</p>
+      <label>Location</label>
+      <select id="renameLocationSelect" onchange="prefillRenameLocation(true)"><option value="">Loading...</option></select>
+      <label>New Name</label>
+      <input type="text" id="renameLocationNew" placeholder="e.g. Ithri Lekki Mall" maxlength="60">
+      <button class="btn yellow" onclick="renameLocation()">Rename Location</button>
+      <div id="renameLocationMsg" class="alert success hidden">Location renamed.</div>
+    </div>
   </div>
 
 </div>
@@ -514,6 +567,14 @@ document.querySelectorAll('.tab-content .tabs .tab').forEach(tab => {
 
 const today = todayStr();
 let allLocations = [];
+
+// Always show a location's CURRENT name. Saved records keep the name they were written with,
+// so after a rename we look the name up by locationId; the saved copy is only a fallback
+// (e.g. for a location that has since been removed).
+function locName(id, storedName) {
+  const l = id ? allLocations.find(x => x.id === id) : null;
+  return (l && l.name) || storedName || '';
+}
 
 // Retries the given function every 200ms until allLocations has been populated
 // by the realtime listener, so "load all locations" never fires against an empty array.
@@ -595,7 +656,7 @@ function renderTodayTable() {
       const inLate = adminLatenessThreshold && isLate(log.clockIn, adminLatenessThreshold.clockIn);
       const outLate = adminLatenessThreshold && isLate(log.clockOut, adminLatenessThreshold.clockOut);
       row.innerHTML = `
-        <td><strong>${loc.name}</strong></td>
+        <td><strong>${locName(loc.id, loc.name)}</strong></td>
         <td>${log.clockIn ? `<strong style="color:${inLate?'var(--red)':'inherit'}">${log.clockIn}</strong>${inLate?' <span style="background:var(--red);color:#fff;border-radius:10px;font-size:0.68rem;padding:1px 6px;">Late</span>':''}<br><span style="font-size:0.75rem;color:var(--gray)">${log.clockInDate||''}</span>` : '-'}</td>
         <td>${log.clockOut ? `<strong style="color:${outLate?'var(--red)':'inherit'}">${log.clockOut}</strong>${outLate?' <span style="background:var(--red);color:#fff;border-radius:10px;font-size:0.68rem;padding:1px 6px;">Late</span>':''}<br><span style="font-size:0.75rem;color:var(--gray)">${log.clockOutDate||''}</span>` : '-'}</td>
         <td>${inPhoto}</td><td>${outPhoto}</td><td>${statusBadge}</td><td>${lowStock}</td>
@@ -654,7 +715,7 @@ function setupRealtimeNotifications() {
       if (n.type === 'discrepancy') {
         discrepancyItems.push(`
           <div class="notif-item flagged ${readCls}" id="notif-${doc.id}">
-            <div style="font-weight:700; margin-bottom:6px;">⚠️ Discrepancy — ${n.locationName}</div>
+            <div style="font-weight:700; margin-bottom:6px;">⚠️ Discrepancy — ${locName(n.locationId, n.locationName)}</div>
             <div style="font-size:0.9rem;">Reason: ${n.reason}</div>
             ${n.expiry ? `<div style="font-size:0.85rem; color:var(--red); margin-top:4px;">🕒 Expired: ${JSON.stringify(n.expiry)}</div>` : ''}
             ${n.leakage ? `<div style="font-size:0.85rem; color:var(--red); margin-top:2px;">💧 Leaking: ${JSON.stringify(n.leakage)}</div>` : ''}
@@ -664,7 +725,7 @@ function setupRealtimeNotifications() {
         // Feed the daily persisted restock list. Queued (not fired-and-forgotten) so concurrent
         // low_stock notifications from multiple locations never race on the same restockLists doc.
         if (n.lowStockItems) {
-          queueRestockUpdate(() => upsertTodayRestockList(n.locationId, n.locationName, n.lowStockItems));
+          queueRestockUpdate(() => upsertTodayRestockList(n.locationId, locName(n.locationId, n.locationName), n.lowStockItems));
         }
         // Still mark as read automatically since it's now represented in the restock list, not as a discrete notification
         if (!n.read) db.collection('notifications').doc(doc.id).update({ read: true }).catch(() => {});
@@ -875,7 +936,7 @@ async function getCarriedOverLocations(todayDateStr) {
 
     if (stillLow.length > 0) {
       const items = Object.fromEntries(stillLow.map(([p]) => [p, { closing: current[p], threshold: getThreshold(locData, p) }]));
-      carried.push({ locationId: loc.locationId, locationName: loc.locationName, items, carriedFromYesterday: true });
+      carried.push({ locationId: loc.locationId, locationName: locData.name || loc.locationName, items, carriedFromYesterday: true });
     }
   }
   return carried;
@@ -891,11 +952,11 @@ async function saveWaNumberFromSettings() {
 
 // ===== LOCATIONS TAB =====
 function populateLocationSelects() {
-  ['stockLocationSelect', 'reportLocationSelect', 'merchPwLocationSelect', 'thresholdLocationSelect', 'editStockLocationSelect', 'supplyReportLocationSelect', 'directStockLocationSelect', 'offDaysLocationSelect', 'spoilageLocationSelect', 'discrepancyLocationSelect', 'attendanceLocationSelect', 'adjustmentsLocationSelect'].forEach(selId => {
+  ['stockLocationSelect', 'reportLocationSelect', 'merchPwLocationSelect', 'renameLocationSelect', 'thresholdLocationSelect', 'editStockLocationSelect', 'supplyReportLocationSelect', 'directStockLocationSelect', 'offDaysLocationSelect', 'spoilageLocationSelect', 'discrepancyLocationSelect', 'attendanceLocationSelect', 'adjustmentsLocationSelect'].forEach(selId => {
     const sel = document.getElementById(selId);
     const currentVal = sel.value;
     const isAllOption = selId === 'reportLocationSelect' || selId === 'supplyReportLocationSelect';
-    sel.innerHTML = isAllOption ? '<option value="">All Locations</option>' : '';
+    sel.innerHTML = isAllOption ? '<option value="">All Locations</option>' : (selId === 'renameLocationSelect' ? '<option value="">-- Select Location --</option>' : '');
     allLocations.forEach(loc => {
       const opt = document.createElement('option');
       opt.value = loc.id; opt.textContent = loc.name;
@@ -904,6 +965,7 @@ function populateLocationSelects() {
     if (currentVal) sel.value = currentVal;
   });
   renderLocationsList();
+  prefillRenameLocation(false);
   if (document.getElementById('stockLocationSelect').value) renderProductInputs();
   if (document.getElementById('thresholdLocationSelect').value) renderThresholdInputs();
   if (document.getElementById('editStockLocationSelect').value) renderEditStockInputs();
@@ -1060,6 +1122,7 @@ function renderPendingSupplyList() {
   db.collection('supplyRequests')
     .where('status', 'in', ['pending_confirmation', 'disputed', 'cancelled_pending_admin_review'])
     .onSnapshot(snap => {
+      try { supplyPlanOnOutstanding(snap); } catch (e) { console.error(e); }
       const el = document.getElementById('pendingSupplyList');
       if (snap.empty) { el.innerHTML = '<p style="color:var(--gray); font-size:0.85rem;">No pending requests.</p>'; return; }
 
@@ -1076,7 +1139,7 @@ function renderPendingSupplyList() {
         html += `
           <div class="card" style="border-left:4px solid ${borderColor}; margin-bottom:10px;">
             <div class="flex-between">
-              <strong>${d.locationName}</strong>
+              <strong>${locName(d.locationId, d.locationName)}</strong>
               <span class="badge ${badgeCls}">${badgeLabel}</span>
             </div>
             <div style="font-size:0.85rem; color:var(--gray); margin:6px 0;">${itemLines}</div>
@@ -1389,7 +1452,7 @@ async function loadSupplyReports() {
     const products = Object.keys(d.items || {});
 
     if (products.length === 0) {
-      rows.push(`<tr><td>${date}</td><td>${d.locationName}</td><td colspan="4" style="color:var(--gray);">No items</td><td style="color:${statusColor};font-weight:700;">${statusLabel}</td></tr>`);
+      rows.push(`<tr><td>${date}</td><td>${locName(d.locationId, d.locationName)}</td><td colspan="4" style="color:var(--gray);">No items</td><td style="color:${statusColor};font-weight:700;">${statusLabel}</td></tr>`);
     } else {
       products.forEach((product, idx) => {
         const supplied = d.items[product];
@@ -1397,14 +1460,14 @@ async function loadSupplyReports() {
         const hasDisc = received != null && received !== supplied;
         const discText = hasDisc ? `Received ${received} (expected ${supplied})` : 'None';
         rows.push(`<tr>
-          ${idx===0 ? `<td rowspan="${products.length}">${date}</td><td rowspan="${products.length}">${d.locationName}</td>` : ''}
+          ${idx===0 ? `<td rowspan="${products.length}">${date}</td><td rowspan="${products.length}">${locName(d.locationId, d.locationName)}</td>` : ''}
           <td>${product}</td>
           <td><strong>+${supplied}</strong></td>
           <td>${received != null ? received : '-'}</td>
           <td style="color:${hasDisc?'var(--red)':'inherit'};">${discText}</td>
           ${idx===0 ? `<td rowspan="${products.length}" style="color:${statusColor};font-weight:700;">${statusLabel}</td>` : ''}
         </tr>`);
-        adminSupplyData.push({ date, location:d.locationName, product, supplied, received:received??'', discrepancy:discText, status:statusLabel });
+        adminSupplyData.push({ date, location:locName(d.locationId, d.locationName), product, supplied, received:received??'', discrepancy:discText, status:statusLabel });
       });
     }
   });
@@ -1447,6 +1510,57 @@ async function changeMerchPassword() {
   await db.collection('locations').doc(locId).update({ password: newPw });
   document.getElementById('merchPwNew').value = '';
   const msg = document.getElementById('merchPwMsg');
+  msg.classList.remove('hidden'); setTimeout(() => msg.classList.add('hidden'), 3000);
+}
+
+// ===== RENAME LOCATION =====
+// Shows the selected location's current name in the box. force=true when she picks another location;
+// force=false (list refreshed in the background) never overwrites what is being typed.
+function prefillRenameLocation(force) {
+  const sel = document.getElementById('renameLocationSelect');
+  const input = document.getElementById('renameLocationNew');
+  if (!sel || !input) return;
+  if (!force && (document.activeElement === input || input.value.trim() !== '')) return;
+  const loc = allLocations.find(l => l.id === sel.value);
+  input.value = loc ? (loc.name || '') : '';
+}
+
+async function renameLocation() {
+  const locId = document.getElementById('renameLocationSelect').value;
+  const loc = allLocations.find(l => l.id === locId);
+  const newName = document.getElementById('renameLocationNew').value.replace(/\s+/g, ' ').trim();
+  if (!loc) { alert('Select a location.'); return; }
+  if (!newName) { alert('Enter the new name.'); return; }
+  if (/[<>"\\]/.test(newName)) { alert('The name cannot contain these characters:  <  >  "  \\'); return; }
+  if (newName === loc.name) { alert('That is already the name of this location.'); return; }
+  const clash = allLocations.find(l => l.id !== locId && (l.name || '').trim().toLowerCase() === newName.toLowerCase());
+  if (clash) { alert('Another location is already called "' + clash.name + '". Please use a different name.'); return; }
+  if (!confirm('Rename "' + loc.name + '" to "' + newName + '"?\n\nPast reports will show the new name too.')) return;
+
+  try {
+    await db.collection('locations').doc(locId).update({ name: newName });
+  } catch (e) {
+    console.error(e);
+    alert('Could not rename the location. Check your connection and try again.');
+    return;
+  }
+
+  // Supply requests still waiting on the supplier carry their own copy of the name: update those
+  // so the supplier sees the new name. (Same query the supplier page already runs.)
+  try {
+    const snap = await db.collection('supplyRequests')
+      .where('status', 'in', ['pending_confirmation', 'disputed', 'cancelled_pending_admin_review']).get();
+    const batch = db.batch();
+    let n = 0;
+    snap.forEach(doc => { if (doc.data().locationId === locId) { batch.update(doc.ref, { locationName: newName }); n++; } });
+    if (n) await batch.commit();
+  } catch (e) {
+    console.error('Renamed, but could not update waiting supply requests', e);
+    alert('The location was renamed, but the supplier\'s waiting list could not be updated. Its older entries may show the old name.');
+  }
+
+  document.getElementById('renameLocationNew').value = newName;
+  const msg = document.getElementById('renameLocationMsg');
   msg.classList.remove('hidden'); setTimeout(() => msg.classList.add('hidden'), 3000);
 }
 
@@ -1704,12 +1818,12 @@ async function loadDiscrepancyRecords() {
     const productsText = Object.entries(d.items || {}).map(([p, q]) => `${p}: ${q}`).join(', ');
     rows.push(`<tr>
       <td>${d.date}</td>
-      <td>${d.locationName}</td>
+      <td>${locName(d.locationId, d.locationName)}</td>
       <td><span class="badge red">${d.issueLabel || d.issueType || 'Cancelled'}</span></td>
       <td>${d.details || '-'}</td>
       <td>${productsText || '-'}</td>
     </tr>`);
-    discrepancyRecordsData.push({ date: d.date, location: d.locationName, issue: d.issueLabel || d.issueType || 'Cancelled', details: d.details || '', products: productsText });
+    discrepancyRecordsData.push({ date: d.date, location: locName(d.locationId, d.locationName), issue: d.issueLabel || d.issueType || 'Cancelled', details: d.details || '', products: productsText });
   });
 
   tbody.innerHTML = rows.length ? rows.join('') : '<tr><td colspan="5" style="text-align:center; color:var(--gray);">No discrepancy records found for selected filters.</td></tr>';
@@ -1819,11 +1933,11 @@ async function loadSupplyNeededRecords() {
     const productsText = Object.entries(d.items || {}).map(([p, det]) => `${p}: ${det.closing} left`).join(', ');
     rows.push(`<tr>
       <td>${d.date}</td>
-      <td>${d.locationName}</td>
+      <td>${locName(d.locationId, d.locationName)}</td>
       <td>${productsText || '-'}</td>
       <td>${d.carriedFromYesterday ? '<span class="badge red">Yes</span>' : 'No'}</td>
     </tr>`);
-    supplyNeededData.push({ date: d.date, location: d.locationName, products: productsText, carried: d.carriedFromYesterday ? 'Yes' : 'No' });
+    supplyNeededData.push({ date: d.date, location: locName(d.locationId, d.locationName), products: productsText, carried: d.carriedFromYesterday ? 'Yes' : 'No' });
   });
 
   tbody.innerHTML = rows.length ? rows.join('') : '<tr><td colspan="4" style="text-align:center; color:var(--gray);">No records found for selected filters.</td></tr>';
@@ -1866,7 +1980,7 @@ async function loadStockAdjustments() {
     const allProducts = new Set([...Object.keys(d.previousStock || {}), ...Object.keys(d.newStock || {})]);
 
     if (allProducts.size === 0) {
-      rows.push(`<tr><td>${d.date}</td><td>${d.locationName}</td><td style="color:${typeColor}; font-weight:700;">${typeLabel}</td><td colspan="4" style="color:var(--gray);">No product detail recorded</td></tr>`);
+      rows.push(`<tr><td>${d.date}</td><td>${locName(d.locationId, d.locationName)}</td><td style="color:${typeColor}; font-weight:700;">${typeLabel}</td><td colspan="4" style="color:var(--gray);">No product detail recorded</td></tr>`);
       return;
     }
 
@@ -1881,13 +1995,13 @@ async function loadStockAdjustments() {
       const diffColor = diff > 0 ? 'var(--green-main)' : diff < 0 ? 'var(--red)' : 'var(--gray)';
 
       rows.push(`<tr>
-        ${firstRow ? `<td>${d.date}</td><td>${d.locationName}</td><td style="color:${typeColor}; font-weight:700;">${typeLabel}</td>` : `<td></td><td></td><td></td>`}
+        ${firstRow ? `<td>${d.date}</td><td>${locName(d.locationId, d.locationName)}</td><td style="color:${typeColor}; font-weight:700;">${typeLabel}</td>` : `<td></td><td></td><td></td>`}
         <td>${product}</td>
         <td>${before}</td>
         <td>${after}</td>
         <td style="color:${diffColor}; font-weight:700;">${diffText}</td>
       </tr>`);
-      stockAdjustmentsData.push({ date: d.date, location: d.locationName, type: typeLabel.replace(/[⚡✏️]\s*/,''), product, before, after, change: diffText });
+      stockAdjustmentsData.push({ date: d.date, location: locName(d.locationId, d.locationName), type: typeLabel.replace(/[⚡✏️]\s*/,''), product, before, after, change: diffText });
       firstRow = false;
     });
   });
@@ -1905,11 +2019,332 @@ function exportAdjustmentsCSV() {
   a.click();
 }
 
+// ===== SUPPLY PLAN (Notifications → Supply Plan) =====
+// At 11:59 pm every night the site writes tomorrow's plan: every location whose remaining stock is at or
+// below its restock threshold. Plans are stored one record per location per day (supplyPlans) with one marker
+// per day (supplyPlanDays), so a day is only ever generated once. The status of each line is worked out from
+// the supply requests, so nothing else on the site had to change:
+//     Supply needed  ->  Supply raised, pending  ->  Location supplied
+// A supplied location is back above its threshold, so it is simply not in the next plan until it runs low again.
+// The site has no server, so the plan is written by the admin page. If no admin page is open at 11:59 pm, today's
+// plan is written the moment an admin page is next opened (from the stock as it stands then).
+let supplyPlanEntries = [];   // [{ id, planDate, locationId, locationName, items, status, suppliedAtMs, genMs }]
+let supplyPlanDays = [];      // [{ planDate, source, count, genMs }]
+let supplyPlanLoaded = false;
+let supplyPlanSeq = 0;
+let supplyPlanRange = { from: '', to: '' };
+let supplyTimes = {};         // locationId -> [ms, ...]: supplies confirmed (or added directly by the admin) since the oldest open line
+let planOutstanding = {};     // locationId -> { n, issue }: supplies raised and still waiting
+let planOutstandingIds = new Set();
+let planRenderedDate = '';
+const planDone = new Set();   // plan dates already known to exist (saves reads)
+const planFailures = {};
+let planBusy = false;
+let planRefreshTimer = null;
+
+// Plan days follow the admin's own calendar (local time), because the plan is made at the admin's 11:59 pm.
+function planDateStr(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function planDateAdd(dateStr, n) { const [y, m, d] = dateStr.split('-').map(Number); return planDateStr(new Date(y, m - 1, d + n, 12, 0, 0)); }
+function prettyPlanDate(dateStr) { const [y, m, d] = dateStr.split('-').map(Number); return new Date(y, m - 1, d, 12, 0, 0).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); }
+function planWhen(ms) { return new Date(ms).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
+function planEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+// Products at or below their restock threshold, using the same threshold rule as the rest of the admin page.
+function computeLowItems(loc) {
+  const stock = (loc.currentStock && Object.keys(loc.currentStock).length > 0) ? loc.currentStock : (loc.products || {});
+  const items = {};
+  Object.entries(stock).forEach(([p, q]) => {
+    const qty = Number(q) || 0;
+    const supplied = Number((loc.products || {})[p]) || 0;
+    const hasThreshold = !!(loc.thresholds && loc.thresholds[p] != null);
+    if (supplied <= 0 && !hasThreshold) return;            // not a product this location is stocked with
+    const threshold = getThreshold(loc, p);
+    if (qty <= threshold) items[p] = { current: qty, threshold };
+  });
+  return items;
+}
+
+// Writes the plan for one day, once. Safe to call again and from several open pages: the day marker is
+// checked and written in the same transaction, so a day can never be generated twice.
+async function ensureSupplyPlan(planDate, source) {
+  if (planDone.has(planDate) || (planFailures[planDate] || 0) >= 3) return false;
+  if (!allLocations.length) return false;
+  const locs = allLocations.slice();
+  const dayRef = db.collection('supplyPlanDays').doc(planDate);
+  let created = false;
+  try {
+    await db.runTransaction(async t => {
+      created = false;
+      const mk = await t.get(dayRef);
+      if (mk.exists) return;
+      let count = 0;
+      locs.forEach(loc => {
+        const items = computeLowItems(loc);
+        if (!Object.keys(items).length) return;
+        count++;
+        t.set(db.collection('supplyPlans').doc(planDate + '_' + loc.id), {
+          planDate, locationId: loc.id, locationName: loc.name || '', items, status: 'needed',
+          generatedAt: firebase.firestore.FieldValue.serverTimestamp(), generatedAtMs: Date.now()
+        });
+      });
+      t.set(dayRef, {
+        planDate, source, count,
+        generatedAt: firebase.firestore.FieldValue.serverTimestamp(), generatedAtMs: Date.now()
+      });
+      created = true;
+    });
+    planDone.add(planDate);
+  } catch (e) {
+    planFailures[planDate] = (planFailures[planDate] || 0) + 1;
+    throw e;
+  }
+  return created;
+}
+
+// Runs at page load and every 30 seconds.
+//   - today's plan: written now if it does not exist yet (covers a page that was closed at 11:59 pm)
+//   - tomorrow's plan: written at 11:59 pm
+async function supplyPlanTick() {
+  if (planBusy || !allLocations.length) return;
+  planBusy = true;
+  try {
+    const now = new Date();
+    const todayPlan = planDateStr(now);
+    let made = await ensureSupplyPlan(todayPlan, 'catchup');
+    if (now.getHours() === 23 && now.getMinutes() >= 59) {
+      made = (await ensureSupplyPlan(planDateAdd(todayPlan, 1), 'auto')) || made;
+    }
+    if (made && supplyPlanLoaded) loadSupplyPlan();
+    else if (supplyPlanLoaded && planRenderedDate !== todayPlan) renderSupplyPlan();   // a new day began: grey out yesterday's supplied lines
+  } catch (e) {
+    console.error('Supply plan generation failed:', e);
+  } finally {
+    planBusy = false;
+  }
+}
+
+// Supplies raised and still waiting (fed by the existing waiting-supplies listener, so no extra reads).
+function supplyPlanOnOutstanding(snap) {
+  const byLoc = {};
+  const ids = new Set();
+  snap.forEach(doc => {
+    const d = doc.data();
+    ids.add(doc.id);
+    const o = byLoc[d.locationId] || (byLoc[d.locationId] = { n: 0, issue: false });
+    o.n++;
+    if (d.status !== 'pending_confirmation') o.issue = true;
+  });
+  const someLeft = [...planOutstandingIds].some(id => !ids.has(id));   // a supply was confirmed or cancelled
+  planOutstanding = byLoc;
+  planOutstandingIds = ids;
+  if (!supplyPlanLoaded) return;
+  renderSupplyPlan();
+  if (someLeft) scheduleSupplyTimesRefresh();
+}
+
+function scheduleSupplyTimesRefresh() {
+  clearTimeout(planRefreshTimer);
+  planRefreshTimer = setTimeout(async () => {
+    try { await refreshSupplyTimes(); persistSuppliedPlanLines(); renderSupplyPlan(); }
+    catch (e) { console.error('Supply plan refresh failed:', e); }
+  }, 1500);
+}
+
+// When were supplies confirmed (or added directly by the admin) since the oldest line that is not yet supplied?
+async function refreshSupplyTimes() {
+  const open = supplyPlanEntries.filter(e => e.status !== 'supplied');
+  if (!open.length) { supplyTimes = {}; return; }
+  const since = firebase.firestore.Timestamp.fromMillis(Math.min.apply(null, open.map(e => e.genMs)));
+  const [byConfirm, byCreate] = await Promise.all([
+    db.collection('supplyRequests').where('confirmedAt', '>=', since).get(),
+    db.collection('supplyRequests').where('createdAt', '>=', since).get()
+  ]);
+  const times = {};
+  const add = (locId, ms) => { (times[locId] = times[locId] || []).push(ms); };
+  byConfirm.forEach(doc => {
+    const d = doc.data();
+    if (d.status === 'confirmed' && d.confirmedAt && d.confirmedAt.toMillis) add(d.locationId, d.confirmedAt.toMillis());
+  });
+  byCreate.forEach(doc => {          // stock the admin added directly is confirmed on the spot and has no confirmedAt
+    const d = doc.data();
+    if (d.status === 'confirmed' && d.addedByAdmin && d.createdAt && d.createdAt.toMillis) add(d.locationId, d.createdAt.toMillis());
+  });
+  supplyTimes = times;
+}
+
+// A line becomes "Location supplied" once a supply was confirmed for that location AFTER the plan was made.
+// Remember it on the plan record so old days never need to be worked out again.
+function persistSuppliedPlanLines() {
+  supplyPlanEntries.forEach(e => {
+    if (e.status === 'supplied') return;
+    const ts = (supplyTimes[e.locationId] || []).filter(ms => ms >= e.genMs);
+    if (!ts.length) return;
+    const ms = Math.min.apply(null, ts);
+    e.status = 'supplied';
+    e.suppliedAtMs = ms;
+    db.collection('supplyPlans').doc(e.id)
+      .update({ status: 'supplied', suppliedAt: firebase.firestore.Timestamp.fromMillis(ms) })
+      .catch(err => console.error('Could not save the supplied status', err));
+  });
+}
+
+function setDefaultPlanFilter() {
+  const todayPlan = planDateStr(new Date());
+  document.getElementById('planFrom').value = planDateAdd(todayPlan, -3);
+  document.getElementById('planTo').value = planDateAdd(todayPlan, 1);
+}
+function resetSupplyPlanFilter() { setDefaultPlanFilter(); loadSupplyPlan(); }
+function searchSupplyPlan() {
+  const from = document.getElementById('planFrom').value;
+  const to = document.getElementById('planTo').value;
+  if (!from || !to) { alert('Choose both dates.'); return; }
+  if (from > to) { alert('The From date must not be after the To date.'); return; }
+  const days = (Date.parse(to + 'T12:00:00Z') - Date.parse(from + 'T12:00:00Z')) / 86400000;
+  if (days > 31) { alert('Please choose 31 days or fewer at a time.'); return; }
+  loadSupplyPlan();
+}
+
+function openSupplyPlanTab() {
+  if (!supplyPlanLoaded) loadSupplyPlan();
+}
+
+async function loadSupplyPlan() {
+  const from = document.getElementById('planFrom').value;
+  const to = document.getElementById('planTo').value;
+  const listEl = document.getElementById('supplyPlanList');
+  if (!from || !to || from > to) return;
+  const seq = ++supplyPlanSeq;
+  try {
+    const [planSnap, daySnap] = await Promise.all([
+      db.collection('supplyPlans').where('planDate', '>=', from).where('planDate', '<=', to).get(),
+      db.collection('supplyPlanDays').where('planDate', '>=', from).where('planDate', '<=', to).get()
+    ]);
+    const entries = [];
+    planSnap.forEach(doc => {
+      const d = doc.data();
+      entries.push({
+        id: doc.id, planDate: d.planDate, locationId: d.locationId, locationName: d.locationName || '',
+        items: d.items || {}, status: d.status === 'supplied' ? 'supplied' : 'needed',
+        suppliedAtMs: d.suppliedAt && d.suppliedAt.toMillis ? d.suppliedAt.toMillis() : null,
+        genMs: (d.generatedAt && d.generatedAt.toMillis ? d.generatedAt.toMillis() : d.generatedAtMs) || Date.now()
+      });
+    });
+    const days = [];
+    daySnap.forEach(doc => {
+      const d = doc.data();
+      days.push({
+        planDate: d.planDate, source: d.source || '', count: d.count || 0,
+        genMs: (d.generatedAt && d.generatedAt.toMillis ? d.generatedAt.toMillis() : d.generatedAtMs) || null
+      });
+    });
+    if (seq !== supplyPlanSeq) return;                 // a newer search has started: ignore this one
+    supplyPlanEntries = entries;
+    supplyPlanDays = days;
+    supplyPlanRange = { from, to };
+    await refreshSupplyTimes();
+    if (seq !== supplyPlanSeq) return;
+    persistSuppliedPlanLines();
+    supplyPlanLoaded = true;
+    renderSupplyPlan();
+  } catch (e) {
+    console.error('Could not load the supply plan:', e);
+    if (!supplyPlanLoaded) listEl.innerHTML = '<div class="empty-state">Could not load the supply plan. Check your connection and press Show Plans.</div>';
+  }
+}
+
+function planStateOf(e) {
+  if (e.status === 'supplied') return { key: 'supplied', ms: e.suppliedAtMs };
+  const o = planOutstanding[e.locationId];
+  if (o) return { key: 'raised', issue: o.issue };
+  return { key: 'needed' };
+}
+
+function renderSupplyPlan() {
+  const listEl = document.getElementById('supplyPlanList');
+  if (!listEl) return;
+  const todayPlan = planDateStr(new Date());
+  planRenderedDate = todayPlan;
+  const tomorrowPlan = planDateAdd(todayPlan, 1);
+  const yesterdayPlan = planDateAdd(todayPlan, -1);
+
+  const byDate = {};
+  supplyPlanDays.forEach(d => { byDate[d.planDate] = { day: d, entries: [] }; });
+  supplyPlanEntries.forEach(e => { (byDate[e.planDate] = byDate[e.planDate] || { day: null, entries: [] }).entries.push(e); });
+  const dates = Object.keys(byDate).sort().reverse();
+
+  const order = { needed: 0, raised: 1, supplied: 2 };
+  let needsToday = 0;
+  const html = dates.map(date => {
+    const { day, entries } = byDate[date];
+    const isPast = date < todayPlan;
+    const rel = date === todayPlan ? 'Today' : date === tomorrowPlan ? 'Tomorrow' : date === yesterdayPlan ? 'Yesterday' : '';
+    const rows = entries.map(e => ({ e, st: planStateOf(e) }))
+      .sort((a, b) => (order[a.st.key] - order[b.st.key]) || locName(a.e.locationId, a.e.locationName).localeCompare(locName(b.e.locationId, b.e.locationName)));
+    const n = { needed: 0, raised: 0, supplied: 0 };
+    rows.forEach(r => { n[r.st.key]++; });
+    if (date >= todayPlan) needsToday += n.needed;
+
+    const bits = [];
+    if (day && day.genMs) bits.push('Generated ' + planWhen(day.genMs));
+    bits.push(rows.length + (rows.length === 1 ? ' location' : ' locations'));
+    if (n.needed) bits.push(n.needed + ' need' + (n.needed === 1 ? 's' : '') + ' supply');
+    if (n.raised) bits.push(n.raised + ' raised, pending');
+    if (n.supplied) bits.push(n.supplied + ' supplied');
+    const catchup = day && day.source === 'catchup'
+      ? '<div class="plan-sub">Made when the admin page was opened (it was not open at 11:59 pm), from the stock as it stood then.</div>' : '';
+
+    const body = rows.length ? rows.map(({ e, st }) => {
+      const name = planEsc(locName(e.locationId, e.locationName));
+      const done = st.key === 'supplied' && isPast;
+      const label = st.key === 'supplied' ? 'Location supplied' : st.key === 'raised' ? 'Supply raised, pending' : 'Supply needed';
+      const items = Object.entries(e.items).map(([p, v]) =>
+        planEsc(p) + ': <strong>' + planEsc(v.current) + '</strong> left <span class="plan-muted">(restock at ' + planEsc(v.threshold) + ')</span>').join('<br>');
+      let note = '';
+      if (st.key === 'supplied' && st.ms) note = '<div class="plan-note">Supplied ' + planWhen(st.ms) + '</div>';
+      else if (st.key === 'raised' && st.issue) note = '<div class="plan-note warn">⚠️ An issue was reported on this supply. See the Supply tab to deal with it.</div>';
+      else if (st.key === 'needed' && isPast) note = '<div class="plan-note warn">Still not supplied</div>';
+      const canRaise = st.key === 'needed' && allLocations.some(l => l.id === e.locationId);
+      const btn = canRaise ? '<button class="btn small yellow" style="margin-top:8px;" onclick="raiseSupplyForPlan(\'' + planEsc(e.locationId) + '\')">Raise supply</button>' : '';
+      return '<div class="plan-entry ' + st.key + (done ? ' done' : '') + '">' +
+        '<div class="flex-between"><strong>📍 ' + name + '</strong><span class="plan-chip ' + st.key + '">' + label + '</span></div>' +
+        '<div class="plan-items">' + items + '</div>' + note + btn + '</div>';
+    }).join('') : '<div class="empty-state" style="padding:14px 0;">No locations needed a supply on this day.</div>';
+
+    return '<div class="plan-day' + (isPast ? ' past' : '') + '">' +
+      '<div class="plan-day-head"><span class="plan-day-title">Supply plan for ' + prettyPlanDate(date) + '</span>' +
+      (rel ? '<span class="plan-rel">' + rel + '</span>' : '') +
+      '<div class="plan-sub">' + bits.join(' · ') + '</div>' + catchup + '</div>' + body + '</div>';
+  }).join('');
+
+  listEl.innerHTML = html || '<div class="empty-state">No supply plans in this date range.</div>';
+
+  // Badge: lines still needing a supply, for today and later (only when the loaded dates cover today)
+  const badge = document.getElementById('supplyPlanBadge');
+  if (badge && supplyPlanRange.from <= todayPlan && supplyPlanRange.to >= todayPlan) {
+    badge.textContent = needsToday;
+    badge.classList.toggle('hidden', needsToday === 0);
+  }
+}
+
+// "Raise supply" on a plan line: opens the Supply tab with that location already chosen.
+function raiseSupplyForPlan(locId) {
+  switchTab('stock');
+  const sel = document.getElementById('stockLocationSelect');
+  sel.value = locId;
+  renderProductInputs();
+  sel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
 // ===== BOOT =====
 setupRealtimeOverview();
 setupRealtimeNotifications();
 setDefaultDateFilters();
 loadGlobalProducts();
+
+// Supply Plan: make today's/tomorrow's plan when due, then show it; check again every 30 seconds
+setDefaultPlanFilter();
+waitForLocationsThen(async () => { await supplyPlanTick(); loadSupplyPlan(); });
+setInterval(supplyPlanTick, 30000);
 </script>
 </body>
 </html>

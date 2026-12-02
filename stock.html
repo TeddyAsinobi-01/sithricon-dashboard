@@ -9,7 +9,7 @@
 <body class="has-bottom-nav">
 <header class="app-header">
   <h1><span class="logo-mark">Ithri</span> Stock & Sales</h1>
-  <span style="font-size:0.8rem; cursor:pointer;" onclick="window.location.href='dashboard.html'">Home</span>
+  <span style="font-size:0.8rem; cursor:pointer;" onclick="window.location.href='dashboard-merch.html'">Home</span>
 </header>
 
 <div class="container">
@@ -468,6 +468,12 @@ async function init() {
   try {
     const locDoc = await db.collection('locations').doc(session.locationId).get();
     const locationData = locDoc.data();
+
+    // If the admin renamed this location, refresh the saved name so new records carry the new one
+    if (locationData.name && locationData.name !== session.locationName) {
+      try { localStorage.setItem('ithri_locationName', locationData.name); } catch (e) {}
+      session.locationName = locationData.name;
+    }
 
     suppliedStock = locationData.products || {};
     thresholds = locationData.thresholds || {};

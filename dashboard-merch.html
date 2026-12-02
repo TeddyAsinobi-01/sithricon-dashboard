@@ -113,6 +113,14 @@ let latenessThreshold = null;
 
 function logout() { clearSession(); window.location.href = 'index.html'; }
 
+// If the admin renamed this location, refresh the saved name so everything she sends carries the new one
+function applyFreshName(n) {
+  if (!n || n === session.locationName) return;
+  try { localStorage.setItem('ithri_locationName', n); } catch (e) {}
+  session.locationName = n;
+  document.getElementById('locName').textContent = n;
+}
+
 function isLate(timeStr, thresholdStr) {
   if (!thresholdStr || !timeStr) return false;
   const [th, tm] = thresholdStr.split(':').map(Number);
@@ -127,6 +135,7 @@ async function init() {
   try {
     const locCheck = await db.collection('locations').doc(session.locationId).get();
     if (!locCheck.exists) { clearSession(); window.location.href = 'index.html'; return; }
+    applyFreshName((locCheck.data() || {}).name);
   } catch(e) { console.warn('Session check failed, proceeding anyway'); }
 
   document.getElementById('dateLabel').textContent = new Date().toLocaleDateString('en-GB', {
