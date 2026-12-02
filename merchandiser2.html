@@ -125,7 +125,9 @@ async function attemptLogin() {
   const correctPassword = selectedLocation.password || 'impu';
   if (entered.toLowerCase() === correctPassword.toLowerCase()) {
     setSession(selectedLocation.id, selectedLocation.name);
-    if (!selectedLocation.offDays || selectedLocation.offDays.length === 0) {
+    const hasNoOffDays = !selectedLocation.offDays || selectedLocation.offDays.length === 0;
+    if (hasNoOffDays && !selectedLocation.offDaysSetAt) {
+      // First login only: after she has saved her off days (even "none") offDaysSetAt exists and she goes straight in
       window.location.href = 'off-days.html';
     } else {
       window.location.href = 'dashboard-merch.html';
